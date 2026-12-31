@@ -129,6 +129,52 @@
     state.dirty = isDirty;
     $("dirty-indicator").textContent = isDirty ? "Unsaved changes" : "All changes saved";
     $("dirty-indicator").style.color = isDirty ? "var(--amber)" : "var(--text-secondary)";
+    updateValidationBanner();
+  }
+
+  function validateDraftFilters(payload) {
+    const errors = [];
+    const sources = payload?.sources || [];
+    sources.forEach((src, i) => {
+      if (!String(src.value || "").trim()) {
+        errors.push(`Source #${i + 1} value cannot be empty.`);
+      }
+      if (Number(src.max_results) < 1 || Number(src.max_results) > 50) {
+        errors.push(`Source #${i + 1} max results must be between 1 and 50.`);
+      }
+    });
+    const f = payload?.filters || {};
+    if (
+      f.min_duration_sec !== null &&
+      f.min_duration_sec !== undefined &&
+      f.max_duration_sec !== null &&
+      f.max_duration_sec !== undefined &&
+      Number(f.max_duration_sec) < Number(f.min_duration_sec)
+    ) {
+      errors.push("Max duration must be greater than or equal to min duration.");
+    }
+    return errors;
+  }
+
+  function updateValidationBanner() {
+    const banner = $("filters-validation-banner");
+    if (!banner || !state.draftFilters) return;
+    const errors = validateDraftFilters(state.draftFilters);
+    if (!errors.length) {
+      banner.classList.add("hidden");
+      banner.textContent = "";
+    } else {
+      banner.classList.remove("hidden");
+      banner.textContent = errors.join(" ");
+    }
+  }
+
+  function applyTheme(theme) {
+    const normalized = theme === "light" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", normalized);
+    localStorage.setItem("yt-auto-theme", normalized);
+    $("theme-toggle-icon").textContent = normalized === "light" ? "☾" : "☀";
+    $("theme-toggle-label").textContent = normalized === "light" ? "Dark mode" : "Light mode";
   }
 
   /* Status & Overview */
@@ -671,6 +717,12 @@
         return;
       }
     }
+    const validationErrors = validateDraftFilters(payload);
+    if (validationErrors.length) {
+      toast(validationErrors[0], "err");
+      updateValidationBanner();
+      return;
+    }
     try {
       const res = await apiFetch("/api/filters", {
         method: "POST",
@@ -935,9 +987,50 @@
         toast("Unable to access clipboard", "warn");
       }
     });
+
+    $("btn-theme-toggle").addEventListener("click", () => {
+      const current = document.documentElement.getAttribute("data-theme") || "dark";
+      applyTheme(current === "light" ? "dark" : "light");
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        if (!$("video-modal").classList.contains("hidden")) closeVideoModal();
+        if (!$("quick-dl-modal").classList.contains("hidden")) closeQuickDownloadModal();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s" && state.tab === "filters") {
+        e.preventDefault();
+        saveFilters(false);
+        return;
+      }
+      const tag = (document.activeElement?.tagName || "").toLowerCase();
+      if (e.key === "/" && !["input", "textarea", "select"].includes(tag)) {
+        const searchId =
+          state.tab === "library"
+            ? "library-search"
+            : state.tab === "logs"
+            ? "log-search"
+            : state.tab === "settings"
+            ? "archive-search"
+            : null;
+        if (searchId) {
+          e.preventDefault();
+          $(searchId).focus();
+        }
+      }
+    });
+
+    window.addEventListener("beforeunload", (e) => {
+      if (state.dirty) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    });
   }
 
   async function init() {
+    applyTheme(localStorage.getItem("yt-auto-theme") || "dark");
     bindEvents();
     try {
       await Promise.all([loadStatus(), loadVideos(), loadFilters(), loadLogs(), loadArchive()]);
