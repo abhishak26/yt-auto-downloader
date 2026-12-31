@@ -21,6 +21,10 @@
     dirty: false,
     logLevel: "ALL",
     logQuery: "",
+    archiveEntries: [],
+    archiveQuery: "",
+    deleteArmed: false,
+    clearLogsArmed: false,
     selectedVideo: null,
     wasRunning: false,
     pollTimer: null,
@@ -158,19 +162,32 @@
     const chip = $("job-status-chip");
     const runBtn = $("btn-run-now");
     const dryBtn = $("btn-dry-run");
+    const quickBtn = $("btn-quick-dl-open");
     if (job.running) {
       chip.className = "job-chip running";
-      $("job-status-text").textContent = job.mode === "dry-run" ? "Running Dry-Run…" : "Downloading…";
+      const modeText =
+        job.mode === "dry-run"
+          ? "Running Dry-Run…"
+          : job.mode === "quick-download"
+          ? "Quick Downloading…"
+          : "Downloading…";
+      $("job-status-text").textContent = modeText;
       runBtn.disabled = true;
       dryBtn.disabled = true;
+      quickBtn.disabled = true;
       $("cycle-banner-title").textContent =
-        job.mode === "dry-run" ? "Dry-run simulation in progress…" : "Live download cycle running…";
+        job.mode === "dry-run"
+          ? "Dry-run simulation in progress…"
+          : job.mode === "quick-download"
+          ? "Quick download in progress…"
+          : "Live download cycle running…";
       $("cycle-banner-sub").textContent = `Started at ${formatIsoTime(job.started_at)}. Follow live output in the Logs tab.`;
     } else {
       chip.className = "job-chip idle";
       $("job-status-text").textContent = "Idle";
       runBtn.disabled = false;
       dryBtn.disabled = false;
+      quickBtn.disabled = false;
 
       if (job.last_error) {
         $("cycle-banner-title").textContent = "Last cycle encountered an error";
@@ -381,6 +398,13 @@
       .join("");
 
     $("video-modal").classList.remove("hidden");
+    resetDeleteConfirm();
+  }
+
+  function resetDeleteConfirm() {
+    state.deleteArmed = false;
+    $("btn-modal-delete").textContent = "Delete File";
+    $("btn-modal-delete-cancel").classList.add("hidden");
   }
 
   function closeVideoModal() {
@@ -388,6 +412,7 @@
     player.pause();
     player.removeAttribute("src");
     player.load();
+    resetDeleteConfirm();
     $("video-modal").classList.add("hidden");
     state.selectedVideo = null;
   }
@@ -395,6 +420,12 @@
   async function deleteSelectedVideo() {
     const v = state.selectedVideo;
     if (!v) return;
+    if (!state.deleteArmed) {
+      state.deleteArmed = true;
+      $("btn-modal-delete").textContent = "Confirm Delete";
+      $("btn-modal-delete-cancel").classList.remove("hidden");
+      return;
+    }
     const removeArch = $("delete-remove-archive").checked;
     try {
       await apiFetch(
@@ -405,8 +436,72 @@
       closeVideoModal();
       await Promise.all([loadStatus(), loadVideos(), loadArchive()]);
     } catch (err) {
+      resetDeleteConfirm();
       toast(`Delete failed: ${err.message}`, "err");
     }
+  }
+
+  function openQuickDownloadModal() {
+    $("quick-dl-url").value = "";
+    $("quick-dl-modal").classList.remove("hidden");
+    setTimeout(() => $("quick-dl-url").focus(), 50);
+  }
+
+  function closeQuickDownloadModal() {
+    $("quick-dl-modal").classList.add("hidden");
+  }
+
+  async function submitQuickDownload(event) {
+    event.preventDefault();
+    const url = ($("quick-dl-url").value || "").trim();
+    const maxRes = Number($("quick-dl-res").value || 720);
+    if (!url) return;
+    try {
+      await apiFetch("/api/quick-download", {
+        method: "POST",
+        body: JSON.stringify({ url, max_resolution: maxRes }),
+      });
+      closeQuickDownloadModal();
+      toast("Quick download started", "ok");
+      state.wasRunning = true;
+      await loadStatus();
+      setTab("logs");
+    } catch (err) {
+      toast(err.message, "err");
+    }
+  }
+
+  function applyPreset(name) {
+    if (!state.draftFilters) return;
+    const f = state.draftFilters.filters;
+    if (name === "tutorials") {
+      Object.assign(f, {
+        min_duration_sec: 300,
+        max_duration_sec: 1800,
+        min_views: 1000,
+        uploaded_within_days: 30,
+        max_resolution: 720,
+        exclude_live: true,
+        exclude_keywords: ["#shorts", "trailer"],
+      });
+    } else if (name === "short") {
+      Object.assign(f, {
+        min_duration_sec: 60,
+        max_duration_sec: 600,
+        min_views: 500,
+        uploaded_within_days: 14,
+        max_resolution: 720,
+        exclude_live: true,
+        exclude_keywords: ["#shorts"],
+      });
+    } else if (name === "hd1080") {
+      f.max_resolution = 1080;
+    } else if (name === "week") {
+      f.uploaded_within_days = 7;
+    }
+    renderFiltersEditor();
+    setDirty(true);
+    toast(`Applied preset: ${name}`, "ok");
   }
 
   /* Filters Editor */
@@ -608,6 +703,11 @@
     });
     const data = await apiFetch(`/api/logs?${params}`);
     const lines = data.lines || [];
+    const counts = data.counts || { matched: 0, filtered: 0, recorded: 0, error: 0 };
+    $("log-cnt-matched").textContent = String(counts.matched || 0);
+    $("log-cnt-filtered").textContent = String(counts.filtered || 0);
+    $("log-cnt-recorded").textContent = String(counts.recorded || 0);
+    $("log-cnt-error").textContent = String(counts.error || 0);
 
     const recentEl = $("overview-recent-logs");
     const compact = lines.slice(-8).reverse();
@@ -654,11 +754,61 @@
   /* Archive */
   async function loadArchive() {
     const data = await apiFetch("/api/archive");
-    const entries = data.entries || [];
-    $("archive-count-badge").textContent = `${entries.length} ${entries.length === 1 ? "entry" : "entries"}`;
-    $("archive-id-list").innerHTML = entries.length
-      ? entries.map((e) => `<span class="archive-chip">${escapeHtml(e)}</span>`).join("")
-      : `<span class="muted">Archive is empty.</span>`;
+    state.archiveEntries = data.entries || [];
+    renderArchive();
+  }
+
+  function renderArchive() {
+    const q = (state.archiveQuery || "").trim().toLowerCase();
+    const all = state.archiveEntries || [];
+    const entries = q ? all.filter((e) => e.toLowerCase().includes(q)) : all;
+    $("archive-count-badge").textContent = `${all.length} ${all.length === 1 ? "entry" : "entries"}`;
+    const listEl = $("archive-id-list");
+    if (!entries.length) {
+      listEl.innerHTML = `<span class="muted">${q ? "No matching archived IDs." : "Archive is empty."}</span>`;
+      return;
+    }
+    listEl.innerHTML = entries
+      .map((entry) => {
+        const parts = entry.trim().split(/\s+/);
+        const videoId = parts[parts.length - 1] || entry;
+        return `<span class="archive-chip">${escapeHtml(entry)}<button type="button" data-remove-id="${escapeHtml(videoId)}" title="Remove so it can be re-downloaded" aria-label="Remove ${escapeHtml(videoId)}">×</button></span>`;
+      })
+      .join("");
+
+    listEl.querySelectorAll("button[data-remove-id]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const vid = btn.dataset.removeId;
+        try {
+          await apiFetch(`/api/archive/${encodeURIComponent(vid)}`, { method: "DELETE" });
+          toast(`Removed ${vid} from archive`, "ok");
+          await Promise.all([loadArchive(), loadStatus()]);
+        } catch (err) {
+          toast(err.message, "err");
+        }
+      });
+    });
+  }
+
+  async function clearLogs() {
+    if (!state.clearLogsArmed) {
+      state.clearLogsArmed = true;
+      $("btn-clear-logs").textContent = "Confirm Clear";
+      setTimeout(() => {
+        state.clearLogsArmed = false;
+        $("btn-clear-logs").textContent = "Clear";
+      }, 4000);
+      return;
+    }
+    state.clearLogsArmed = false;
+    $("btn-clear-logs").textContent = "Clear";
+    try {
+      await apiFetch("/api/logs/clear", { method: "POST" });
+      toast("Logs cleared", "ok");
+      await loadLogs();
+    } catch (err) {
+      toast(err.message, "err");
+    }
   }
 
   /* Run Trigger */
@@ -690,6 +840,13 @@
       await Promise.all([loadStatus(), loadVideos(), loadFilters(), loadLogs(), loadArchive()]);
       toast("Refreshed", "ok");
     });
+    $("btn-quick-dl-open").addEventListener("click", openQuickDownloadModal);
+    $("btn-close-quick-dl").addEventListener("click", closeQuickDownloadModal);
+    $("btn-quick-dl-cancel").addEventListener("click", closeQuickDownloadModal);
+    $("quick-dl-modal").addEventListener("click", (e) => {
+      if (e.target.id === "quick-dl-modal") closeQuickDownloadModal();
+    });
+    $("quick-dl-form").addEventListener("submit", submitQuickDownload);
     $("btn-dry-run").addEventListener("click", () => triggerRun(true));
     $("btn-run-now").addEventListener("click", () => triggerRun(false));
 
@@ -700,10 +857,17 @@
     $("video-modal").addEventListener("click", (e) => {
       if (e.target.id === "video-modal") closeVideoModal();
     });
-    document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && !$("video-modal").classList.contains("hidden")) closeVideoModal();
-    });
     $("btn-modal-delete").addEventListener("click", deleteSelectedVideo);
+    $("btn-modal-delete-cancel").addEventListener("click", resetDeleteConfirm);
+
+    document.querySelectorAll("[data-preset]").forEach((btn) => {
+      btn.addEventListener("click", () => applyPreset(btn.dataset.preset));
+    });
+    $("archive-search").addEventListener("input", (e) => {
+      state.archiveQuery = e.target.value;
+      renderArchive();
+    });
+    $("btn-clear-logs").addEventListener("click", clearLogs);
 
     $("mode-visual-btn").addEventListener("click", () => switchFilterMode("visual"));
     $("mode-json-btn").addEventListener("click", () => switchFilterMode("json"));
