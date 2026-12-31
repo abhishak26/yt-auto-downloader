@@ -1,0 +1,65 @@
+services:
+  filter-service:
+    build: .
+    command: uvicorn src.mock_filter_service:app --host 0.0.0.0 --port 8000
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./config:/app/config
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    restart: unless-stopped
+
+  downloader-worker:
+    build: .
+    depends_on:
+      filter-service:
+        condition: service_healthy
+    environment:
+      FILTER_SERVICE_URL: http://filter-service:8000/filters
+      DOWNLOAD_DIR: downloads
+      ARCHIVE_FILE: data/downloaded.txt
+      METADATA_LOG: data/metadata.jsonl
+      RUN_INTERVAL_MINUTES: ${RUN_INTERVAL_MINUTES:-60}
+      YT_COOKIES_FILE: ${YT_COOKIES_FILE:-}
+      YT_PROXY_URL: ${YT_PROXY_URL:-}
+    command: python -m src.service
+    volumes:
+      - ./downloads:/app/downloads
+      - ./data:/app/data
+      - ./logs:/app/logs
+      - ./config:/app/config
+    restart: unless-stopped
+
+  dashboard:
+    build: .
+    depends_on:
+      filter-service:
+        condition: service_healthy
+    environment:
+      FILTER_SERVICE_URL: http://filter-service:8000/filters
+      DOWNLOAD_DIR: downloads
+      ARCHIVE_FILE: data/downloaded.txt
+      METADATA_LOG: data/metadata.jsonl
+      RUN_INTERVAL_MINUTES: ${RUN_INTERVAL_MINUTES:-60}
+      YT_COOKIES_FILE: ${YT_COOKIES_FILE:-}
+      YT_PROXY_URL: ${YT_PROXY_URL:-}
+    command: python -m src.dashboard --host 0.0.0.0 --port 8080
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./downloads:/app/downloads
+      - ./data:/app/data
+      - ./logs:/app/logs
+      - ./config:/app/config
+    restart: unless-stopped

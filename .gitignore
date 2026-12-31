@@ -1,0 +1,19 @@
+# Python environment & bytecode
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# Local environment overrides
+.env
+
+# Runtime outputs (preserve directory placeholders)
+downloads/*
+!downloads/.gitkeep
+
+logs/*
+!logs/.gitkeep
+
+data/*
+!data/.gitkeep

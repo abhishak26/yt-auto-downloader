@@ -1,0 +1,16 @@
+{
+  "sources": [
+    { "type": "search", "value": "python automation tutorial", "max_results": 3 },
+    { "type": "channel", "value": "https://www.youtube.com/@freecodecamp/videos", "max_results": 3 }
+  ],
+  "filters": {
+    "min_duration_sec": 60,
+    "max_duration_sec": 1800,
+    "min_views": 1000,
+    "uploaded_within_days": 30,
+    "exclude_live": true,
+    "include_keywords": [],
+    "exclude_keywords": ["#shorts", "trailer"],
+    "max_resolution": 720
+  }
+}
