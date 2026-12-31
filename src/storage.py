@@ -76,6 +76,22 @@ class LocalStorage(StorageBackend):
         self.archive_file.parent.mkdir(parents=True, exist_ok=True)
         return self.archive_file
 
+    def remove_archive_entry(self, video_id: str) -> bool:
+        """Remove a video ID from downloaded.txt; return True if an entry was removed."""
+        target_id = video_id.strip()
+        if not target_id or not self.archive_file.exists():
+            return False
+        with self._lock:
+            lines = self.archive_file.read_text(encoding="utf-8", errors="replace").splitlines()
+            kept = [line for line in lines if line.strip().split()[-1:] != [target_id]]
+            if len(kept) == len(lines):
+                return False
+            self.archive_file.write_text(
+                ("\n".join(kept) + "\n") if kept else "",
+                encoding="utf-8",
+            )
+            return True
+
     def record_metadata(
         self,
         *,

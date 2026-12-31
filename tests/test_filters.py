@@ -255,3 +255,21 @@ class TestLocalStorage:
             "matched_source",
             "downloaded_at",
         }
+
+    def test_remove_archive_entry(self, tmp_path: Path) -> None:
+        storage = LocalStorage(
+            download_dir=tmp_path / "downloads",
+            archive_file=tmp_path / "data" / "downloaded.txt",
+            metadata_log=tmp_path / "data" / "metadata.jsonl",
+        )
+        storage.archive_file.parent.mkdir(parents=True, exist_ok=True)
+        storage.archive_file.write_text("youtube aaa111\nyoutube bbb222\n", encoding="utf-8")
+
+        assert storage.remove_archive_entry("aaa111") is True
+        assert storage.remove_archive_entry("aaa111") is False
+        assert storage.archive_file.read_text(encoding="utf-8") == "youtube bbb222\n"
+
+    def test_normalize_recorded_path_uses_posix_slashes(self) -> None:
+        from src.downloader import _normalize_recorded_path
+
+        assert "\\" not in _normalize_recorded_path("downloads\\2026-12-31\\vid_title.mp4")

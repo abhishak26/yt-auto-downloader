@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Callable, Optional
 
 import yt_dlp
@@ -230,12 +231,23 @@ def _build_format_selector(max_resolution: int) -> str:
     )
 
 
+def _normalize_recorded_path(raw_path: str) -> str:
+    """Normalize paths to POSIX separators for cross-platform metadata consistency."""
+    if not raw_path:
+        return ""
+    candidate = Path(raw_path)
+    try:
+        return candidate.resolve().relative_to(Path.cwd().resolve()).as_posix()
+    except ValueError:
+        return raw_path.replace("\\", "/")
+
+
 def _extract_record_fields(
     info: dict[str, Any],
     matched_source: str,
     fallback_path: str = "",
 ) -> dict[str, Any]:
-    file_path = str(info.get("filepath") or info.get("_filename") or fallback_path or "")
+    raw_file_path = str(info.get("filepath") or info.get("_filename") or fallback_path or "")
     channel = str(info.get("channel") or info.get("uploader") or "")
     return {
         "video_id": str(info.get("id") or ""),
@@ -244,7 +256,7 @@ def _extract_record_fields(
         "duration_sec": info.get("duration"),
         "view_count": info.get("view_count"),
         "upload_date": info.get("upload_date"),
-        "file_path": file_path,
+        "file_path": _normalize_recorded_path(raw_file_path),
         "matched_source": matched_source,
     }
 
@@ -290,7 +302,10 @@ def _create_ydl_options(
 
     cookies_file = os.getenv("YT_COOKIES_FILE", "").strip()
     if cookies_file:
-        ydl_opts["cookiefile"] = cookies_file
+        if Path(cookies_file).is_file():
+            ydl_opts["cookiefile"] = cookies_file
+        else:
+            logger.warning("YT_COOKIES_FILE does not exist (%s); continuing unauthenticated", cookies_file)
 
     proxy_url = os.getenv("YT_PROXY_URL", "").strip()
     if proxy_url:
@@ -420,4 +435,83 @@ def run_download_job(
         summary["downloaded_count"],
         dry_run,
     )
+    return summary
+
+
+def download_single_url(
+    url: str,
+    storage: StorageBackend,
+    *,
+    max_resolution: int = 720,
+) -> dict[str, Any]:
+    """Download a single video URL directly without applying discovery filter rules."""
+    cleaned_url = url.strip()
+    if not cleaned_url:
+        raise ValueError("Video URL cannot be empty")
+
+    recorded_ids: set[str] = set()
+    progress_candidates: dict[str, dict[str, Any]] = {}
+    source_label = f"manual:{cleaned_url}"
+
+    def postprocessor_hook(data: dict[str, Any]) -> None:
+        if data.get("status") != "finished":
+            return
+        if data.get("postprocessor") not in _METADATA_POSTPROCESSORS:
+            return
+        info = data.get("info_dict") or {}
+        video_id = str(info.get("id") or "")
+        if not video_id or video_id in recorded_ids:
+            return
+        fields = _extract_record_fields(info, matched_source=source_label)
+        storage.record_metadata(**fields)
+        recorded_ids.add(video_id)
+        logger.info("RECORDED [%s] %s -> %s", video_id, fields["title"], fields["file_path"])
+
+    def progress_hook(data: dict[str, Any]) -> None:
+        if data.get("status") != "finished":
+            return
+        info = data.get("info_dict") or {}
+        video_id = str(info.get("id") or "")
+        if not video_id or video_id in recorded_ids:
+            return
+        if info.get("vcodec") != "none" and info.get("acodec") != "none":
+            progress_candidates[video_id] = _extract_record_fields(
+                info,
+                matched_source=source_label,
+                fallback_path=str(data.get("filename") or ""),
+            )
+
+    ydl_opts = _create_ydl_options(
+        rules={"max_resolution": max_resolution},
+        storage=storage,
+        max_results=1,
+        source_type="manual",
+        match_filter=lambda _info, *, incomplete=False: None,
+        postprocessor_hook=postprocessor_hook,
+        progress_hook=progress_hook,
+        dry_run=False,
+    )
+    ydl_opts["noplaylist"] = True
+
+    logger.info("Starting quick download: %s (max_res=%dp)", cleaned_url, max_resolution)
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            ydl.download([cleaned_url])
+    finally:
+        for video_id, fields in progress_candidates.items():
+            if video_id not in recorded_ids:
+                storage.record_metadata(**fields)
+                recorded_ids.add(video_id)
+                logger.info("RECORDED [%s] %s -> %s", video_id, fields["title"], fields["file_path"])
+
+    summary = {
+        "sources_processed": 1,
+        "matched_count": len(recorded_ids),
+        "filtered_count": 0,
+        "downloaded_count": len(recorded_ids),
+        "dry_run": False,
+        "matched": [{"id": vid} for vid in sorted(recorded_ids)],
+        "filtered": [],
+    }
+    logger.info("Quick download summary: downloaded=%d (%s)", summary["downloaded_count"], cleaned_url)
     return summary
