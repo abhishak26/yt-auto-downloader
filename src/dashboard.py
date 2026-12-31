@@ -22,11 +22,11 @@ import requests
 import uvicorn
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from src.downloader import run_download_job
+from src.downloader import download_single_url, run_download_job
 from src.filter_client import DEFAULT_FALLBACK_PATH, FilterClient
 from src.mock_filter_service import FilterConfig
 from src.storage import LocalStorage
@@ -263,6 +263,30 @@ def _list_videos(storage: LocalStorage) -> list[dict[str, Any]]:
     return videos
 
 
+_ALLOWED_YT_HOSTS = {
+    "youtube.com",
+    "www.youtube.com",
+    "m.youtube.com",
+    "music.youtube.com",
+    "youtu.be",
+    "www.youtu.be",
+}
+
+
+def _validate_youtube_url(raw_url: str) -> str:
+    """Validate that a quick-download URL uses HTTP(S) and points to YouTube."""
+    cleaned = raw_url.strip()
+    parsed = urlparse(cleaned)
+    if parsed.scheme not in {"http", "https"}:
+        raise ValueError("URL must start with http:// or https://")
+    host = (parsed.hostname or "").lower()
+    if host not in _ALLOWED_YT_HOSTS:
+        raise ValueError("URL must be a valid youtube.com or youtu.be link")
+    if not parsed.path or parsed.path == "/":
+        raise ValueError("URL must point to a specific YouTube video")
+    return cleaned
+
+
 def _resolve_video_file(video_id: str, storage: LocalStorage) -> tuple[dict[str, Any], Path]:
     if not video_id or any(sep in video_id for sep in ("/", "\\", "..")):
         raise HTTPException(status_code=400, detail="Invalid video ID")
@@ -322,6 +346,47 @@ class _JobManager:
         thread.start()
         return snapshot
 
+    def start_quick_download(self, *, url: str, max_resolution: int = 720) -> dict[str, Any]:
+        with self._lock:
+            if self._running:
+                raise RuntimeError("A download job is already running")
+            self._running = True
+            self._mode = "quick-download"
+            self._started_at = datetime.now(timezone.utc).isoformat()
+            self._finished_at = None
+            self._last_error = None
+            snapshot = {
+                "running": self._running,
+                "mode": self._mode,
+                "started_at": self._started_at,
+            }
+
+        thread = threading.Thread(
+            target=self._run_quick_worker,
+            args=(url, max_resolution),
+            daemon=True,
+            name="dashboard-quick-download",
+        )
+        thread.start()
+        return snapshot
+
+    def _run_quick_worker(self, url: str, max_resolution: int) -> None:
+        summary: Optional[dict[str, Any]] = None
+        error_msg: Optional[str] = None
+        try:
+            storage = _get_storage()
+            summary = download_single_url(url=url, storage=storage, max_resolution=max_resolution)
+        except Exception as exc:
+            error_msg = str(exc)
+            logger.exception("Quick download failed: %s", exc)
+        finally:
+            with self._lock:
+                self._running = False
+                self._finished_at = datetime.now(timezone.utc).isoformat()
+                if summary is not None:
+                    self._last_summary = summary
+                self._last_error = error_msg
+
     def _run_worker(self, dry_run: bool) -> None:
         summary: Optional[dict[str, Any]] = None
         error_msg: Optional[str] = None
@@ -349,6 +414,11 @@ _jobs = _JobManager()
 
 class RunRequest(BaseModel):
     dry_run: bool = False
+
+
+class QuickDownloadRequest(BaseModel):
+    url: str = Field(..., min_length=1)
+    max_resolution: int = Field(default=720, ge=144, le=4320)
 
 
 @asynccontextmanager
@@ -487,12 +557,42 @@ def api_run_cycle(request: RunRequest) -> dict[str, Any]:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
+@app.post("/api/quick-download")
+def api_quick_download(request: QuickDownloadRequest) -> dict[str, Any]:
+    """Download a single YouTube video URL immediately in the background."""
+    _ensure_file_logging()
+    try:
+        cleaned_url = _validate_youtube_url(request.url)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    try:
+        started = _jobs.start_quick_download(
+            url=cleaned_url,
+            max_resolution=request.max_resolution,
+        )
+        return {"status": "started", "job": started}
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
 @app.get("/api/videos")
 def api_list_videos() -> dict[str, Any]:
     """Return downloaded videos enriched with disk metadata and preview URLs."""
     storage = _get_storage()
     videos = _list_videos(storage)
     return {"videos": videos}
+
+
+@app.get("/api/videos/export")
+def api_export_videos() -> JSONResponse:
+    """Export library metadata as a downloadable JSON file."""
+    storage = _get_storage()
+    videos = _list_videos(storage)
+    return JSONResponse(
+        content={"exported_at": datetime.now(timezone.utc).isoformat(), "videos": videos},
+        headers={"Content-Disposition": 'attachment; filename="yt-library-metadata.json"'},
+    )
 
 
 @app.get("/api/videos/{video_id}/stream")
@@ -523,15 +623,9 @@ def api_delete_video(
     logger.info("Deleted video file via UI: %s", path)
 
     archive_removed = False
-    if remove_from_archive and storage.archive_file.exists():
-        lines = storage.archive_file.read_text(encoding="utf-8", errors="replace").splitlines()
-        kept = [line for line in lines if line.strip().split()[-1:] != [video_id]]
-        if len(kept) != len(lines):
-            storage.archive_file.write_text(
-                ("\n".join(kept) + "\n") if kept else "",
-                encoding="utf-8",
-            )
-            archive_removed = True
+    if remove_from_archive:
+        archive_removed = storage.remove_archive_entry(video_id)
+        if archive_removed:
             logger.info("Removed %s from archive %s", video_id, storage.archive_file)
 
     return {
@@ -548,12 +642,14 @@ def api_get_logs(
     q: str = Query(default=""),
 ) -> dict[str, Any]:
     """Read and filter recent structured lines from logs/service.log."""
+    empty_counts = {"matched": 0, "filtered": 0, "recorded": 0, "error": 0}
     if not LOG_FILE.exists():
-        return {"lines": [], "total_lines": 0}
+        return {"lines": [], "total_lines": 0, "counts": empty_counts}
 
     all_lines = LOG_FILE.read_text(encoding="utf-8", errors="replace").splitlines()
     level_filter = level.strip().upper()
     query = q.strip().lower()
+    counts = dict(empty_counts)
 
     parsed_entries: list[dict[str, str]] = []
     for raw in all_lines[-tail:]:
@@ -575,13 +671,31 @@ def api_get_logs(
                 "raw": raw,
             }
 
+        msg = entry["message"]
+        if "MATCHED [" in msg:
+            counts["matched"] += 1
+        if "FILTERED OUT [" in msg:
+            counts["filtered"] += 1
+        if "RECORDED [" in msg:
+            counts["recorded"] += 1
+        if entry["level"].upper() == "ERROR":
+            counts["error"] += 1
+
         if level_filter != "ALL" and entry["level"].upper() != level_filter:
             continue
         if query and query not in raw.lower():
             continue
         parsed_entries.append(entry)
 
-    return {"lines": parsed_entries, "total_lines": len(all_lines)}
+    return {"lines": parsed_entries, "total_lines": len(all_lines), "counts": counts}
+
+
+@app.post("/api/logs/clear")
+def api_clear_logs() -> dict[str, Any]:
+    """Clear logs/service.log cleanly."""
+    LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+    LOG_FILE.write_text("", encoding="utf-8")
+    return {"cleared": True}
 
 
 @app.get("/api/archive")
@@ -590,6 +704,19 @@ def api_get_archive() -> dict[str, Any]:
     storage = _get_storage()
     entries = _read_archive_ids(storage.archive_file)
     return {"entries": entries, "count": len(entries)}
+
+
+@app.delete("/api/archive/{video_id}")
+def api_remove_archive_entry(video_id: str) -> dict[str, Any]:
+    """Remove a single video ID from data/downloaded.txt so it can be re-downloaded."""
+    if not video_id or any(sep in video_id for sep in ("/", "\\", "..")):
+        raise HTTPException(status_code=400, detail="Invalid video ID")
+    storage = _get_storage()
+    removed = storage.remove_archive_entry(video_id)
+    if not removed:
+        raise HTTPException(status_code=404, detail=f"Video ID '{video_id}' not found in archive")
+    logger.info("Removed %s from archive via UI", video_id)
+    return {"removed": True, "video_id": video_id}
 
 
 def main(argv: Optional[list[str]] = None) -> int:

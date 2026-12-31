@@ -15,6 +15,7 @@ from src.dashboard import (
     _JobManager,
     _list_videos,
     _normalize_file_path,
+    _validate_youtube_url,
 )
 from src.storage import LocalStorage
 
@@ -37,6 +38,16 @@ class TestDashboardHelpers:
         escape = base / ".." / "secret.txt"
         assert _is_within_dir(safe, base) is True
         assert _is_within_dir(escape, base) is False
+
+    def test_validate_youtube_url(self) -> None:
+        assert _validate_youtube_url("https://www.youtube.com/watch?v=abc123") == "https://www.youtube.com/watch?v=abc123"
+        assert _validate_youtube_url("https://youtu.be/abc123") == "https://youtu.be/abc123"
+        with pytest.raises(ValueError, match="http"):
+            _validate_youtube_url("file:///etc/passwd")
+        with pytest.raises(ValueError, match="youtube"):
+            _validate_youtube_url("https://example.com/watch?v=abc123")
+        with pytest.raises(ValueError, match="specific"):
+            _validate_youtube_url("https://www.youtube.com/")
 
     def test_list_videos_reads_metadata_and_discovers_untracked_mp4(self, tmp_path: Path) -> None:
         downloads = tmp_path / "downloads" / "2026-12-31"
@@ -108,4 +119,35 @@ class TestJobManager:
         final = manager.status()
         assert final["running"] is False
         assert final["last_summary"]["dry_run"] is True
+        assert final["last_error"] is None
+
+    def test_start_quick_download(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        manager = _JobManager()
+
+        def fake_quick(url: str, storage: object, *, max_resolution: int = 720) -> dict:
+            return {
+                "sources_processed": 1,
+                "matched_count": 1,
+                "filtered_count": 0,
+                "downloaded_count": 1,
+                "dry_run": False,
+                "url": url,
+                "max_resolution": max_resolution,
+            }
+
+        monkeypatch.setattr("src.dashboard.download_single_url", fake_quick)
+        started = manager.start_quick_download(
+            url="https://youtu.be/xyz999",
+            max_resolution=1080,
+        )
+        assert started["mode"] == "quick-download"
+
+        for _ in range(40):
+            if not manager.status()["running"]:
+                break
+            time.sleep(0.05)
+
+        final = manager.status()
+        assert final["running"] is False
+        assert final["last_summary"]["downloaded_count"] == 1
         assert final["last_error"] is None
