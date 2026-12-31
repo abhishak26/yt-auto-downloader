@@ -2,6 +2,25 @@
 
 A local-first, open-source Proof of Concept (PoC) that runs every hour, fetches filtering rules from an HTTP service (with automatic local JSON fallback), and downloads matching YouTube videos using `yt-dlp` and FFmpeg.
 
+## Screenshots
+
+![YT Auto Studio — Overview (Dark Mode)](docs/screenshots/overview-dark.png)
+
+| Library | Sources & Filters |
+| :---: | :---: |
+| ![Library](docs/screenshots/library-dark.png) | ![Sources & Filters](docs/screenshots/filters-dark.png) |
+
+| Live Logs | Quick Download Modal |
+| :---: | :---: |
+| ![Live Logs](docs/screenshots/logs-dark.png) | ![Quick Download Modal](docs/screenshots/quick-download-modal.png) |
+
+<details>
+<summary><strong>Overview (Light Mode)</strong></summary>
+
+![YT Auto Studio — Overview (Light Mode)](docs/screenshots/overview-light.png)
+
+</details>
+
 ## Architecture
 
 ```text
@@ -42,6 +61,8 @@ yt-auto-downloader/
 │   └── filters.json              # Default filter payload & local fallback config
 ├── data/
 │   └── .gitkeep                  # Runtime downloaded.txt and metadata.jsonl
+├── docs/
+│   └── screenshots/              # README UI screenshots
 ├── downloads/
 │   └── .gitkeep                  # Downloaded videos grouped by YYYY-MM-DD
 ├── logs/
