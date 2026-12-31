@@ -152,10 +152,12 @@ python -m src.dashboard --open
 
 Opens **YT Auto Studio** at `http://127.0.0.1:8080` with:
 - **Overview**: KPI metrics, filter service/FFmpeg health, last cycle stats, recent downloads, and recent activity.
-- **Library**: Searchable/sortable video grid with in-app MP4 streaming player, download button, and delete control (with optional archive removal).
-- **Sources & Filters**: Visual source manager, filter rule builder, keyword chip editors, and synced Raw JSON editor that pushes live updates via `POST /filters`.
-- **Live Logs**: Color-coded, auto-refreshing viewer over `logs/service.log` with level and text filtering.
-- **Settings & System**: Runtime diagnostics, paths, env flags, and deduplication archive entries.
+- **Quick Download (`+ URL`)**: Paste any single YouTube video URL to download it immediately at your chosen resolution without modifying filter rules.
+- **Library**: Searchable/sortable video grid with in-app MP4 streaming player, metadata JSON export, download button, and two-step delete confirmation (with optional archive removal).
+- **Sources & Filters**: Visual source manager, one-click filter presets (*Tutorials*, *Short Clips*, *1080p Quality*, *Last 7 Days*), live client-side validation, keyword chip editors, synced Raw JSON editor, and unsaved-changes guard (`POST /filters`).
+- **Live Logs**: Color-coded, auto-refreshing viewer over `logs/service.log` with Matched/Filtered/Recorded/Errors counters, level and text filtering, Copy, and two-step Clear.
+- **Settings & System**: Runtime diagnostics, paths, env flags, and searchable deduplication archive with one-click ID removal.
+- **Theme & Shortcuts**: Dark/Light mode toggle in the sidebar, `Ctrl+S` to save filters, `/` to focus search, and `Esc` to close modals.
 
 One-click **Dry-Run** and **Run Now** buttons trigger background cycles guarded against overlapping runs.
 
