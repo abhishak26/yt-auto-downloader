@@ -289,3 +289,8 @@ The worker runs unauthenticated by default with polite sleep throttling (`sleep_
 2. Optionally route traffic through a residential or rotating proxy by setting `YT_PROXY_URL=http://user:pass@host:port` in `.env`.
 
 Both options are injected into `yt-dlp` only when non-empty. Keep `.env` and any exported `cookies.txt` out of version control.
+
+## Troubleshooting
+
+- **FFmpeg not found**: verify `ffmpeg -version` works on your `PATH`, or run via Docker Compose where FFmpeg is pre-installed.
+- **Filter service offline**: `FilterClient` logs a warning and falls back to `config/filters.json` automatically.
