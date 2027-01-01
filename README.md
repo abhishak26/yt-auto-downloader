@@ -78,7 +78,8 @@ yt-auto-downloader/
 │   └── static/                   # Embedded dark-mode SPA (index.html, styles.css, app.js)
 ├── tests/
 │   ├── test_filters.py           # Unit tests for match_filter, FilterClient, and LocalStorage
-│   └── test_dashboard.py         # Unit tests for dashboard path safety, videos, and job locking
+│   ├── test_dashboard.py         # Unit tests for dashboard path safety, videos, and job locking
+│   └── test_service_and_models.py # Unit tests for models, CLI config, downloader helpers, and API handlers
 ├── Dockerfile
 ├── docker-compose.yml
 ├── .env.example
