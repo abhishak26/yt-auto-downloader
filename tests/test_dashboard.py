@@ -42,12 +42,17 @@ class TestDashboardHelpers:
     def test_validate_youtube_url(self) -> None:
         assert _validate_youtube_url("https://www.youtube.com/watch?v=abc123") == "https://www.youtube.com/watch?v=abc123"
         assert _validate_youtube_url("https://youtu.be/abc123") == "https://youtu.be/abc123"
+        assert _validate_youtube_url("https://www.youtube.com/shorts/abc123") == "https://www.youtube.com/shorts/abc123"
         with pytest.raises(ValueError, match="http"):
             _validate_youtube_url("file:///etc/passwd")
         with pytest.raises(ValueError, match="youtube"):
             _validate_youtube_url("https://example.com/watch?v=abc123")
         with pytest.raises(ValueError, match="specific"):
             _validate_youtube_url("https://www.youtube.com/")
+        with pytest.raises(ValueError, match="video ID"):
+            _validate_youtube_url("https://www.youtube.com/watch")
+        with pytest.raises(ValueError, match="video ID"):
+            _validate_youtube_url("https://www.youtube.com/watch?v=")
 
     def test_list_videos_reads_metadata_and_discovers_untracked_mp4(self, tmp_path: Path) -> None:
         downloads = tmp_path / "downloads" / "2026-12-31"

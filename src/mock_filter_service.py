@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Literal, Optional
 
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +25,15 @@ class SourceConfig(BaseModel):
     type: Literal["search", "channel", "playlist"]
     value: str = Field(..., min_length=1, description="Search query or channel/playlist URL")
     max_results: int = Field(default=3, ge=1, le=50)
+
+    @field_validator("value")
+    @classmethod
+    def strip_non_empty_value(cls, raw_value: str) -> str:
+        """Trim surrounding whitespace and reject blank source values."""
+        cleaned = raw_value.strip()
+        if not cleaned:
+            raise ValueError("Source value cannot be empty or whitespace")
+        return cleaned
 
 
 class FilterRules(BaseModel):

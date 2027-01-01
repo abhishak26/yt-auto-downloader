@@ -16,7 +16,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, AsyncIterator, Optional
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import parse_qs, urlparse, urlunparse
 
 import requests
 import uvicorn
@@ -284,6 +284,10 @@ def _validate_youtube_url(raw_url: str) -> str:
         raise ValueError("URL must be a valid youtube.com or youtu.be link")
     if not parsed.path or parsed.path == "/":
         raise ValueError("URL must point to a specific YouTube video")
+    if parsed.path.rstrip("/") == "/watch":
+        video_ids = [vid.strip() for vid in parse_qs(parsed.query).get("v", []) if vid.strip()]
+        if not video_ids:
+            raise ValueError("YouTube watch URL must include a 'v' video ID parameter")
     return cleaned
 
 
