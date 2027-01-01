@@ -294,3 +294,4 @@ Both options are injected into `yt-dlp` only when non-empty. Keep `.env` and any
 
 - **FFmpeg not found**: verify `ffmpeg -version` works on your `PATH`, or run via Docker Compose where FFmpeg is pre-installed.
 - **Filter service offline**: `FilterClient` logs a warning and falls back to `config/filters.json` automatically.
+- **No videos matched**: inspect `logs/service.log` (or the **Live Logs** tab in the dashboard) to see which filter rule excluded each candidate.
