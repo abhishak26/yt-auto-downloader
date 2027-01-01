@@ -288,4 +288,4 @@ The worker runs unauthenticated by default with polite sleep throttling (`sleep_
 1. Export Netscape-format browser cookies and set `YT_COOKIES_FILE=/path/to/cookies.txt` in `.env`.
 2. Optionally route traffic through a residential or rotating proxy by setting `YT_PROXY_URL=http://user:pass@host:port` in `.env`.
 
-Both options are injected into `yt-dlp` only when non-empty.
+Both options are injected into `yt-dlp` only when non-empty. Keep `.env` and any exported `cookies.txt` out of version control.
