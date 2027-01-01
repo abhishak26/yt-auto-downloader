@@ -256,6 +256,8 @@ Host bind mounts persist configuration, downloads, archive/metadata files, and l
 
 ## Running Tests
 
+Run the full unit test suite across `tests/test_filters.py`, `tests/test_dashboard.py`, and `tests/test_service_and_models.py`:
+
 ```bash
 pytest -v
 ```
