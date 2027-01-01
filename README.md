@@ -262,6 +262,8 @@ Run the full unit test suite across `tests/test_filters.py`, `tests/test_dashboa
 pytest -v
 ```
 
+If `pytest` is not on your `PATH`, run `python -m pytest -v` with `.venv` activated.
+
 ## Production Extension Guide
 
 ### 1. Swapping in a Real Filter Service
