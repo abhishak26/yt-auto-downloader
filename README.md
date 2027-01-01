@@ -257,7 +257,7 @@ Host bind mounts persist configuration, downloads, archive/metadata files, and l
 ## Running Tests
 
 ```bash
-pytest tests/test_filters.py -v
+pytest -v
 ```
 
 ## Production Extension Guide
